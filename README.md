@@ -36,13 +36,11 @@ Choose **GitHub.com** and **HTTPS**, answer **Yes** to authenticating Git, and s
 
 The project must end up in a folder called `git-autosync` in your home folder.
 
-This repo is private, so ask its owner to add you as a collaborator and accept the invitation. Then:
-
 ```bash
 gh repo clone DagogoWilliam-Jumbo/git-autosync ~/git-autosync
 ```
 
-If they sent you a ZIP instead, unzip it, rename the folder to `git-autosync` and move it into your home folder.
+Or on the [GitHub page](https://github.com/DagogoWilliam-Jumbo/git-autosync), click **Code → Download ZIP**, unzip it, rename the folder to `git-autosync` and move it into your home folder.
 
 ### 4. Install the Python packages
 
