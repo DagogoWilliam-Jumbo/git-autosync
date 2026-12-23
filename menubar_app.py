@@ -18,12 +18,12 @@ from pathlib import Path
 
 try:
     import rumps
-    from AppKit import NSApplication
 except ImportError:
     sys.exit("Missing dependency 'rumps'. Install it with:\n\n    pip3 install --user rumps\n")
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import dialogs  # noqa: E402
 import git_autosync as ga  # noqa: E402
 
 NEW_REPO_SCRIPT = HERE / "new_repo.py"
@@ -79,9 +79,57 @@ def notify(subtitle, message):
     subprocess.run(["osascript", "-e", script, subtitle, message], capture_output=True)
 
 
-def bring_to_front():
-    # Otherwise dialogs from a menu-bar script can open behind other windows.
-    NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+def ask_name(default):
+    """Ask for the repo name. Returns None if cancelled or unusable."""
+    dialogs.bring_to_front()
+    resp = rumps.Window(
+        "Project name (this becomes the GitHub repo name):",
+        title="New project", default_text=default, ok="Next", cancel="Cancel",
+        dimensions=(320, 24),
+    ).run()
+    name = resp.text.strip()
+    if not resp.clicked or not name:
+        return None
+    if "/" in name or name.startswith((".", "-")):
+        dialogs.choose("Can't use that name", "A name can't contain '/' or start with '.' or '-'.", ["OK"])
+        return None
+    return name
+
+
+def ask_parent_folder(name):
+    """Ask where the new folder should go. Returns a Path, or None."""
+    entered = dialogs.ask_folder(
+        f"Where should '{name}' be created?",
+        "Choose the location to create it in: type a path, drag a folder onto the box, or click Browse.",
+        "Create here",
+    )
+    return to_folder(entered) if entered else None
+
+
+def to_folder(entered):
+    """Turn what was typed or dropped into a real folder, or explain why not."""
+    # Dragging into a Terminal or "Copy as Pathname" can leave quotes around the path.
+    folder = Path(entered.strip("'\"")).expanduser()
+    if not folder.is_absolute() or not folder.is_dir():
+        dialogs.choose("Folder not found", f"There is no folder at:\n{entered}", ["OK"])
+        return None
+    return folder.resolve()
+
+
+def ask_existing_folder(title):
+    """Ask for a folder that is safe to sync. Returns a Path, or None."""
+    entered = dialogs.ask_folder(title)
+    if not entered:
+        return None
+    folder = to_folder(entered)
+    if not folder:
+        return None
+    home = Path.home().resolve()
+    if folder == home or folder in home.parents:
+        dialogs.choose("Folder too broad",
+                       "That would upload all your personal files. Choose a project folder instead.", ["OK"])
+        return None
+    return folder
 
 
 class AutoCommitApp(rumps.App):
@@ -89,6 +137,7 @@ class AutoCommitApp(rumps.App):
         super().__init__("auto-commit", title="git-sync", quit_button=None)
         self.project_items = {}
         self.menu_stale = False
+        dialogs.install_edit_menu()
         self.rebuild_menu()
         self.watch_thread = threading.Thread(target=ga.cmd_watch, daemon=True)
         self.watch_thread.start()
@@ -134,35 +183,56 @@ class AutoCommitApp(rumps.App):
             item.title = f"{name} — {git_status_label(path)}"
 
     def new_project(self, _):
-        bring_to_front()
-        name_resp = rumps.Window(
-            "Project name (this becomes the GitHub repo name):",
-            title="New project", default_text="", ok="Next", cancel="Cancel",
-        ).run()
-        name = name_resp.text.strip()
-        if not name_resp.clicked or not name:
-            return
-
-        folder_resp = rumps.Window(
-            f"Folder to use (leave blank to create ~/{name}):",
-            title="Project folder", default_text="", ok="Next", cancel="Cancel",
-        ).run()
-        if not folder_resp.clicked:
-            return
-        path = folder_resp.text.strip() or str(Path.home() / name)
-
-        # "ok" returns 1, "cancel" 0, "other" -1
-        choice = rumps.alert(
-            title="Visibility",
-            message=f"Make '{name}' public or private on GitHub?",
-            ok="Private", cancel="Cancel", other="Public",
+        choice = dialogs.choose(
+            "New project",
+            "Make a brand new folder, or use a folder you already have?",
+            ["Create a new folder", "Use an existing folder", "Cancel"],
         )
-        if choice not in (1, -1):
+        if choice == "Create a new folder":
+            self.create_new_folder()
+        elif choice == "Use an existing folder":
+            self.use_existing_folder()
+
+    def create_new_folder(self):
+        name = ask_name("")
+        if not name:
+            return
+        parent = ask_parent_folder(name)
+        if not parent:
+            return
+        folder = parent / name
+        if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+            dialogs.choose("That already exists",
+                           f"{folder} is already there. Pick another name or place, "
+                           "or choose 'Use an existing folder'.", ["OK"])
+            return
+        self.create_repo(name, str(folder))
+
+    def use_existing_folder(self):
+        folder = ask_existing_folder("Which folder?")
+        if not folder:
+            return
+        if (folder / ".git").exists() and ga.git(["remote", "get-url", "origin"], cwd=folder).returncode == 0:
+            if dialogs.choose("Already connected to a repository",
+                              f"Start auto-syncing {folder}?", ["Start syncing", "Cancel"]) == "Start syncing":
+                self.register(folder)
+            return
+        name = ask_name(folder.name)
+        if name:
+            self.create_repo(name, str(folder))
+
+    def create_repo(self, name, path):
+        choice = dialogs.choose(
+            "Visibility",
+            f"Everything in {path} will be uploaded to GitHub. Make '{name}' private or public?",
+            ["Private", "Public", "Cancel"],
+        )
+        if choice == "Cancel":
             return
 
         def do_create():
             args = [sys.executable, str(NEW_REPO_SCRIPT), name, path]
-            if choice == -1:
+            if choice == "Public":
                 args.append("--public")
             result = subprocess.run(args, capture_output=True, text=True)
             if result.returncode == 0:
@@ -175,18 +245,14 @@ class AutoCommitApp(rumps.App):
         threading.Thread(target=do_create, daemon=True).start()
 
     def add_existing(self, _):
-        bring_to_front()
-        resp = rumps.Window(
-            "Full path to an existing git repo (with a GitHub remote already set up):",
-            title="Add existing folder", default_text=str(Path.home()), cancel="Cancel",
-        ).run()
-        if not resp.clicked or not resp.text.strip():
-            return
-        path = resp.text.strip()
+        folder = ask_existing_folder("Add an existing folder")
+        if folder:
+            self.register(folder)
 
+    def register(self, folder):
         def do_add():
             result = subprocess.run(
-                [sys.executable, str(HERE / "git_autosync.py"), "add", path],
+                [sys.executable, str(HERE / "git_autosync.py"), "add", str(folder)],
                 capture_output=True, text=True,
             )
             lines = (result.stdout or result.stderr or "").strip().splitlines()

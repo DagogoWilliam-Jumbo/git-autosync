@@ -35,7 +35,7 @@ cd ~/git-autosync
 python3 new_repo.py my-project
 ```
 
-This creates a new folder `my-project` next to the scripts, initializes git, creates a **private** GitHub repo named `my-project`, pushes the first commit, and registers the folder so the watcher picks it up automatically. Add `--public` to make it public.
+This asks where to create the `my-project` folder, then initializes git, creates a **private** GitHub repo named `my-project`, pushes the first commit, and registers the folder so the watcher picks it up automatically. Add `--public` to make it public.
 
 To do this for a folder that already exists somewhere else:
 ```
@@ -72,6 +72,13 @@ Leave this running in a terminal, or — better — set it up to run automatical
    ```
 
 It starts at login and restarts if it crashes. The app runs the watcher itself, so don't also run `git_autosync.py`.
+
+**New project…** first asks which you want:
+
+- **Create a new folder:** name it, then pick where it should be created.
+- **Use an existing folder:** type or paste its path, drag it onto the box, or click **Browse…**.
+
+Keep `dialogs.py` in the same folder as `menubar_app.py`.
 
 The menu shows each project's status:
 

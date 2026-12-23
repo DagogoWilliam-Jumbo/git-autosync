@@ -4,7 +4,7 @@ new_repo.py — create a GitHub repo for a project folder and register it
 for automatic syncing by git_autosync.py.
 
 Usage:
-    python3 new_repo.py <repo-name>                 # creates ./<repo-name> as a new folder
+    python3 new_repo.py <repo-name>                 # asks where to create the folder
     python3 new_repo.py <repo-name> /path/to/folder # uses/creates that folder instead
     python3 new_repo.py <repo-name> --public        # make it public (default: private)
 
@@ -57,10 +57,25 @@ def save_config(cfg):
     CONFIG_PATH.write_text(json.dumps(cfg, indent=2))
 
 
+def ask_location(name):
+    """Ask where the new project folder should be created."""
+    try:
+        while True:
+            entered = input(f"Where should the '{name}' folder be created? Type or drag a folder here: ")
+            # Dragging onto Terminal adds quotes or backslashes to the path.
+            entered = entered.strip().strip("'\"").replace("\\ ", " ")
+            parent = Path(entered).expanduser()
+            if entered and parent.is_dir():
+                return (parent / name).resolve()
+            print("That isn't a folder, try again (Ctrl+C to cancel).")
+    except (EOFError, KeyboardInterrupt):
+        sys.exit("\nCancelled.")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Create a GitHub repo and register it for auto-sync.")
     parser.add_argument("name", help="Name of the repository to create on GitHub")
-    parser.add_argument("path", nargs="?", default=None, help="Folder to use (default: ./<name>, created if missing)")
+    parser.add_argument("path", nargs="?", default=None, help="Folder to use, created if missing (asked for if left out)")
     parser.add_argument("--public", action="store_true", help="Create a public repo (default: private)")
     args = parser.parse_args()
 
@@ -72,7 +87,7 @@ def main():
             "Run this once yourself, then try again:\n\n    gh auth login\n"
         )
 
-    folder = Path(args.path).expanduser().resolve() if args.path else (Path.cwd() / args.name).resolve()
+    folder = Path(args.path).expanduser().resolve() if args.path else ask_location(args.name)
     folder.mkdir(parents=True, exist_ok=True)
 
     # Init git if needed
