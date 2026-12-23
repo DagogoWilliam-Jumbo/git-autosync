@@ -1,106 +1,203 @@
 # git-autosync
 
-Automatically commits and pushes your project folders to GitHub.
+Automatically commits and pushes your project folders to GitHub. Save a file, and a few seconds later the change is on GitHub.
 
-- `new_repo.py` — tell it a name, it creates the GitHub repo and starts tracking that folder.
-- `git_autosync.py` — runs in the background, watches every tracked folder, and automatically commits + pushes any change, no matter what app or device you edited the file from (as long as it's edited inside the watched folder on this machine).
-- `menubar_app.py` — macOS menu bar app (**git-sync**) that runs the watcher and lets you create or add projects without Terminal.
+- **git-sync** (`menubar_app.py`, with `dialogs.py`): a Mac menu bar app to create, add and check projects.
+- `git_autosync.py`: the watcher that commits and pushes. The menu bar app runs it for you.
+- `new_repo.py`: creates a GitHub repo for a folder from Terminal.
 
-## 1. One-time setup
+---
 
-You need three things installed on this computer:
+## Install on a Mac
 
-1. **Git** — https://git-scm.com/downloads
-2. **GitHub CLI (`gh`)** — https://cli.github.com
-   Then authenticate it once, yourself:
-   ```
-   gh auth login
-   ```
-   (This logs you in through the browser — I never see or handle your password or token.)
-3. **Python 3** + the `watchdog` package:
-   ```
-   pip install watchdog --break-system-packages
-   ```
-   For the menu bar app (macOS only), also install `rumps`:
-   ```
-   pip3 install --user rumps
-   ```
+You need your own GitHub account ([sign up](https://github.com/signup)). Open **Terminal** and run the commands one at a time.
 
-Put these files in a folder, e.g. `~/git-autosync/`. The examples below assume that location.
+### 1. Install the tools
 
-## 2. Create a repo
+Install [Homebrew](https://brew.sh) by following the instructions on its site, including any "Next steps" it prints. Then:
 
+```bash
+brew install git gh python
 ```
+
+### 2. Set up git and sign in to GitHub
+
+Use your own name and email:
+
+```bash
+git config --global user.name "Your Name"
+git config --global user.email "you@example.com"
+gh auth login
+```
+
+Choose **GitHub.com** and **HTTPS**, answer **Yes** to authenticating Git, and sign in through the browser.
+
+### 3. Get the code
+
+The project must end up in a folder called `git-autosync` in your home folder.
+
+This repo is private, so ask its owner to add you as a collaborator and accept the invitation. Then:
+
+```bash
+gh repo clone DagogoWilliam-Jumbo/git-autosync ~/git-autosync
+```
+
+If they sent you a ZIP instead, unzip it, rename the folder to `git-autosync` and move it into your home folder.
+
+### 4. Install the Python packages
+
+```bash
 cd ~/git-autosync
-python3 new_repo.py my-project
+python3 -m venv .venv
+.venv/bin/pip install watchdog rumps
 ```
 
-This asks where to create the `my-project` folder, then initializes git, creates a **private** GitHub repo named `my-project`, pushes the first commit, and registers the folder so the watcher picks it up automatically. Add `--public` to make it public.
+### 5. Start git-sync
 
-To do this for a folder that already exists somewhere else:
-```
-python3 new_repo.py my-project ~/Documents/my-project
-```
+This copies the service file, filling in your own paths, and starts the app:
 
-To start tracking a folder/repo that already exists on GitHub (already has a remote):
-```
-python3 git_autosync.py add ~/Documents/some-existing-repo
-```
-
-See what's currently tracked:
-```
-python3 git_autosync.py list
+```bash
+cd ~/git-autosync
+mkdir -p ~/Library/LaunchAgents
+sed -e "s|/Library/Frameworks/Python.framework/Versions/3.13/bin/python3|$PWD/.venv/bin/python3|g" \
+    -e "s|/Users/dagogowilliam-jumbo/agentic space/git-autosync|$PWD|g" \
+    com.gitautosync.menubar.plist > ~/Library/LaunchAgents/com.gitautosync.menubar.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.gitautosync.menubar.plist
 ```
 
-## 3. Start the watcher
+**git-sync** appears in the menu bar at the top right of your screen, and starts again each time you log in. If macOS asks to let Python access a folder such as Documents, click **Allow**.
 
-```
-python3 git_autosync.py
-```
+---
 
-While this is running, any change you save inside a tracked folder gets committed and pushed automatically (it waits ~8 seconds after your last save, so a burst of edits becomes one commit, not one per keystroke). Logs go to `git_autosync.log` in the same folder.
+## Tutorial: using the menu bar
 
-Leave this running in a terminal, or — better — set it up to run automatically in the background so it survives logging out or restarting your computer:
+Click **git-sync** in the menu bar.
 
-### macOS (menu bar app)
+### Start a project in a new folder
 
-1. Edit `com.gitautosync.menubar.plist` so the Python, project and log paths match your machine (`which python3` shows the Python path). Keep the folder holding `gh` in `PATH`.
-2. Install and start it:
-   ```
-   cp com.gitautosync.menubar.plist ~/Library/LaunchAgents/
-   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.gitautosync.menubar.plist
-   ```
+1. Choose **New project…**, then **Create a new folder**.
+2. Type a name. This is also the GitHub repo name.
+3. Say where to create it: type a path, drag a folder onto the box, or click **Browse…**. Then click **Create here**.
+4. Choose **Private** or **Public**.
 
-It starts at login and restarts if it crashes. The app runs the watcher itself, so don't also run `git_autosync.py`.
+Now save any file in that folder. It reaches GitHub a few seconds later.
 
-**New project…** first asks which you want:
+### Use a folder you already have
 
-- **Create a new folder:** name it, then pick where it should be created.
-- **Use an existing folder:** type or paste its path, drag it onto the box, or click **Browse…**.
+1. Choose **New project…**, then **Use an existing folder**.
+2. Type or paste its path, drag it onto the box, or click **Browse…**.
+3. If it's already connected to GitHub, click **Start syncing**. Otherwise type a repo name and choose **Private** or **Public**.
 
-Keep `dialogs.py` in the same folder as `menubar_app.py`.
+**Add this folder…** is a shortcut for a folder that is already a git repo connected to GitHub.
 
-The menu shows each project's status:
+### Check on your projects
 
 | Status | Meaning |
 | --- | --- |
 | synced | everything is committed and pushed |
 | pending changes | edits are waiting to be committed |
 | not pushed yet | committed, but the push hasn't succeeded; it is retried every 60 seconds |
-| conflict, fix manually | an unfinished merge or rebase; nothing is synced until you resolve it |
+| conflict, fix manually | see [Fixing a conflict](#fixing-a-conflict) |
 
-**Quit** closes it until your next login. To start it again sooner:
-```
+**Open sync log** shows what was synced and any errors.
+
+### Quit and restart
+
+**Quit** closes the app until your next login. To start it again sooner:
+
+```bash
 launchctl kickstart gui/$(id -u)/com.gitautosync.menubar
 ```
 
-To stop it for good:
+---
+
+## Tutorial: using Terminal
+
+Start in the project folder:
+
+```bash
+cd ~/git-autosync
 ```
+
+While git-sync is running, it picks up anything you add or remove here.
+
+### Create a project
+
+This asks where to create the folder:
+
+```bash
+.venv/bin/python new_repo.py my-project
+```
+
+Use a folder you choose (the path is the project folder itself):
+
+```bash
+.venv/bin/python new_repo.py my-project ~/Documents/my-project
+```
+
+Add `--public` for a public repo. The default is private.
+
+### Track a folder already connected to GitHub
+
+```bash
+.venv/bin/python git_autosync.py add ~/Documents/some-repo
+```
+
+### List or stop tracking projects
+
+```bash
+.venv/bin/python git_autosync.py list
+.venv/bin/python git_autosync.py remove ~/Documents/some-repo
+```
+
+`remove` only stops syncing. It deletes nothing from your Mac or GitHub.
+
+### See what happened
+
+```bash
+tail -20 git_autosync.log
+```
+
+### Run without the menu bar
+
+Run this only if git-sync is not running. Press Ctrl+C to stop.
+
+```bash
+.venv/bin/python git_autosync.py
+```
+
+---
+
+## Fixing a conflict
+
+This happens when the same lines were changed here and somewhere else. In the project's folder:
+
+```bash
+git pull --rebase
+```
+
+Open the files it lists, keep the text you want and delete the `<<<<<<<`, `=======` and `>>>>>>>` lines. Then:
+
+```bash
+git add -A
+git rebase --continue
+git push
+```
+
+## Uninstall
+
+```bash
 launchctl bootout gui/$(id -u)/com.gitautosync.menubar
 rm ~/Library/LaunchAgents/com.gitautosync.menubar.plist
 ```
 
-If you move the project folder, update the paths in the plist and in `repos.json`, then reinstall.
+Your project folders and GitHub repos stay as they are. If you move the `git-autosync` folder, uninstall, then redo steps 4 and 5.
+
+---
+
+## Linux and Windows (watcher only, no menu bar)
+
+Install git, `gh`, Python 3 and `watchdog`, sign in with `gh auth login`, then use the Terminal commands above with your own `python3`.
 
 ### Linux (systemd user service)
 Save as `~/.config/systemd/user/git-autosync.service` (edit the path):

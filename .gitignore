@@ -3,3 +3,4 @@ __pycache__/
 *.log
 repos.json
 my-test-project/
+.venv/
