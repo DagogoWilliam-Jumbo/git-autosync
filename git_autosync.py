@@ -160,10 +160,23 @@ class RepoWatcher(FileSystemEventHandler):
         self._schedule_sync()
 
 
+def add_problem(path: Path):
+    """Why this folder can't be auto-synced, or None if it can."""
+    if not (path / ".git").exists():
+        return f"{path} is not a git repo. Use new_repo.py, or New project… in the menu."
+    branch = git(["symbolic-ref", "--short", "HEAD"], cwd=path).stdout.strip()
+    if not branch or git(["config", f"branch.{branch}.remote"], cwd=path).stdout.strip() in ("", "."):
+        if git(["remote"], cwd=path).stdout.strip():
+            return f"{path} has never been pushed from this branch. Run `git push -u origin HEAD` in it first."
+        return f"{path} is not connected to GitHub. Use new_repo.py, or New project… in the menu."
+    return None
+
+
 def cmd_add(path_str):
     path = Path(path_str).expanduser().resolve()
-    if not (path / ".git").exists():
-        sys.exit(f"{path} is not a git repo. Run `git init` and add a remote first, or use new_repo.py.")
+    problem = add_problem(path)
+    if problem:
+        sys.exit(problem)
     cfg = load_config()
     if any(Path(r["path"]).resolve() == path for r in cfg["repos"]):
         print("Already registered.")

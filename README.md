@@ -86,7 +86,7 @@ Now save any file in that folder. It reaches GitHub a few seconds later.
 2. Type or paste its path, drag it onto the box, or click **Browse…**.
 3. If it's already connected to GitHub, click **Start syncing**. Otherwise type a repo name and choose **Private** or **Public**.
 
-**Add this folder…** is a shortcut for a folder that is already a git repo connected to GitHub.
+**Add this folder…** starts auto-syncing a project that's already on GitHub. You choose the folder, and no new repo is created. If the project isn't on GitHub yet, use **New project…** instead.
 
 ### Check on your projects
 

@@ -250,6 +250,11 @@ class AutoCommitApp(rumps.App):
             self.register(folder)
 
     def register(self, folder):
+        problem = ga.add_problem(Path(folder))
+        if problem:
+            dialogs.choose("Can't sync this folder yet", problem, ["OK"])
+            return
+
         def do_add():
             result = subprocess.run(
                 [sys.executable, str(HERE / "git_autosync.py"), "add", str(folder)],
