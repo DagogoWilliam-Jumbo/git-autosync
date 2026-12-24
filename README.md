@@ -32,6 +32,14 @@ gh auth login
 
 Choose **GitHub.com** and **HTTPS**, answer **Yes** to authenticating Git, and sign in through the browser.
 
+Then run this, so Git uses that sign-in:
+
+```bash
+gh auth setup-git
+```
+
+If macOS keeps asking to let `git-credential-osxkeychain` use your keychain, run that command again and restart git-sync with `launchctl kickstart -k gui/$(id -u)/com.gitautosync.menubar`.
+
 ### 3. Get the code
 
 The project must end up in a folder called `git-autosync` in your home folder.
