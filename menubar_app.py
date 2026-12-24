@@ -81,14 +81,8 @@ def notify(subtitle, message):
 
 def ask_name(default):
     """Ask for the repo name. Returns None if cancelled or unusable."""
-    dialogs.bring_to_front()
-    resp = rumps.Window(
-        "Project name (this becomes the GitHub repo name):",
-        title="New project", default_text=default, ok="Next", cancel="Cancel",
-        dimensions=(320, 24),
-    ).run()
-    name = resp.text.strip()
-    if not resp.clicked or not name:
+    name = dialogs.ask_text("New project", "Project name (this becomes the GitHub repo name):", default)
+    if not name:
         return None
     if "/" in name or name.startswith((".", "-")):
         dialogs.choose("Can't use that name", "A name can't contain '/' or start with '.' or '-'.", ["OK"])

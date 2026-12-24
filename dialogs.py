@@ -1,7 +1,7 @@
 """Native macOS dialogs for menubar_app.py that rumps doesn't provide."""
 import objc
 from AppKit import (
-    NSAlert, NSApplication, NSBezierPath, NSColor, NSDragOperationCopy, NSDragOperationNone,
+    NSAlert, NSApplication, NSApplicationActivationPolicyAccessory, NSBezierPath, NSColor, NSDragOperationCopy, NSDragOperationNone,
     NSMenu, NSMenuItem, NSOpenPanel, NSPasteboardTypeFileURL, NSTextAlignmentCenter,
     NSTextField, NSView,
 )
@@ -12,8 +12,11 @@ WIDTH = 380
 
 
 def bring_to_front():
-    # Otherwise dialogs from a menu-bar script can open behind other windows.
-    NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+    # Without this, dialogs from a menu-bar script can open behind other windows
+    # or refuse keyboard input, depending on how Python was installed.
+    app = NSApplication.sharedApplication()
+    app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
+    app.activateIgnoringOtherApps_(True)
 
 
 def install_edit_menu():
@@ -40,6 +43,26 @@ def choose(title, message, buttons):
     """Show buttons and return the label of the one clicked."""
     bring_to_front()
     return buttons[make_alert(title, message, buttons).runModal() - FIRST_BUTTON]
+
+
+def text_alert(title, message, default=""):
+    """Build a one-line text dialog with the cursor already in the box."""
+    alert = make_alert(title, message, ["Next", "Cancel"])
+    field = NSTextField.alloc().initWithFrame_(NSMakeRect(0, 0, WIDTH, 24))
+    field.setStringValue_(default)
+    field.cell().setScrollable_(True)
+    alert.setAccessoryView_(field)
+    alert.window().setInitialFirstResponder_(field)
+    return alert, field
+
+
+def ask_text(title, message, default=""):
+    """Return what was typed, or None if cancelled."""
+    bring_to_front()
+    alert, field = text_alert(title, message, default)
+    if alert.runModal() != FIRST_BUTTON:
+        return None
+    return str(field.stringValue()).strip()
 
 
 def dropped_path(sender):
