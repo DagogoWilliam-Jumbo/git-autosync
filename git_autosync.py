@@ -150,6 +150,11 @@ class RepoWatcher(FileSystemEventHandler):
             self._timer.daemon = True
             self._timer.start()
 
+    def cancel(self):
+        with self._lock:
+            if self._timer:
+                self._timer.cancel()
+
     def _is_ignored(self, event_path: str) -> bool:
         parts = Path(event_path).relative_to(self.path).parts
         return any(p in IGNORED_DIR_NAMES for p in parts)
@@ -242,7 +247,9 @@ def cmd_watch():
                 # Stop watching anything removed from the config
                 for path in list(watched):
                     if path not in wanted:
-                        observer.unschedule(watched[path][0])
+                        watch, handler = watched[path]
+                        observer.unschedule(watch)
+                        handler.cancel()  # drop any sync still waiting to run
                         del watched[path]
                         log(f"Stopped watching {path} (no longer registered)")
 

@@ -156,6 +156,8 @@ class AutoCommitApp(rumps.App):
             self.menu.add(rumps.MenuItem("No projects yet"))
         for r in repos:
             item = rumps.MenuItem(f'{r["name"]} — checking…')
+            item.add(rumps.MenuItem("Stop syncing this folder",
+                                    callback=lambda _, path=r["path"]: self.stop_syncing(path)))
             self.project_items[r["path"]] = item
             self.menu.add(item)
         self.menu.add(rumps.separator)
@@ -175,6 +177,17 @@ class AutoCommitApp(rumps.App):
         for path, item in self.project_items.items():
             name = current.get(path, Path(path).name)
             item.title = f"{name} — {git_status_label(path)}"
+
+    def stop_syncing(self, path):
+        choice = dialogs.choose(
+            "Stop syncing this folder?",
+            f"{path}\n\nNothing is deleted from your Mac or GitHub. "
+            "To start again, choose 'Add this folder…'.",
+            ["Stop syncing", "Cancel"],
+        )
+        if choice == "Stop syncing":
+            ga.cmd_remove(path)
+            self.menu_stale = True
 
     def new_project(self, _):
         choice = dialogs.choose(

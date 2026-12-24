@@ -107,6 +107,10 @@ Now save any file in that folder. It reaches GitHub a few seconds later.
 
 **Open sync log** shows what was synced and any errors.
 
+### Stop syncing one folder
+
+Click the project in the menu, then **Stop syncing this folder**. Nothing is deleted from your Mac or GitHub, and your other projects keep syncing. To start again, choose **Add this folder…**; changes made in the meantime are then committed and pushed.
+
 ### Quit and restart
 
 **Quit** closes the app until your next login. To start it again sooner:
