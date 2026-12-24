@@ -182,6 +182,21 @@ git rebase --continue
 git push
 ```
 
+## Updating
+
+Changes to git-sync don't reach your Mac on their own. If you cloned the repo, run:
+
+```bash
+git -C ~/git-autosync pull
+launchctl kickstart -k gui/$(id -u)/com.gitautosync.menubar
+```
+
+The first command downloads the changes and the second restarts git-sync to use them. Your project list and logs are kept.
+
+If you downloaded the ZIP, download it again and copy the new files over the old ones, then run the second command.
+
+If the service file changed, redo step 5 (run `launchctl bootout gui/$(id -u)/com.gitautosync.menubar` first). If a new Python package is needed, redo step 4.
+
 ## Uninstall
 
 ```bash
