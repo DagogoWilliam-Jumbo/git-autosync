@@ -156,8 +156,6 @@ class AutoCommitApp(rumps.App):
             self.menu.add(rumps.MenuItem("No projects yet"))
         for r in repos:
             item = rumps.MenuItem(f'{r["name"]} — checking…')
-            item.add(rumps.MenuItem("Stop syncing this folder",
-                                    callback=lambda _, path=r["path"]: self.stop_syncing(path)))
             self.project_items[r["path"]] = item
             self.menu.add(item)
         self.menu.add(rumps.separator)
@@ -165,7 +163,15 @@ class AutoCommitApp(rumps.App):
         self.menu.add(rumps.MenuItem("Add this folder…", callback=self.add_existing))
         self.menu.add(rumps.MenuItem("Open sync log", callback=self.open_log))
         self.menu.add(rumps.separator)
-        self.menu.add(rumps.MenuItem("Quit", callback=rumps.quit_application))
+        # Quit stops one folder; the app itself stays in the menu bar.
+        quit_menu = rumps.MenuItem("Quit")
+        names = [r["name"] for r in repos]
+        for r in repos:
+            label = r["name"] if names.count(r["name"]) == 1 else f'{r["name"]} ({r["path"]})'
+            quit_menu.add(rumps.MenuItem(label, callback=lambda _, path=r["path"]: self.stop_syncing(path)))
+        if not repos:
+            quit_menu.add(rumps.MenuItem("No folders are syncing"))
+        self.menu.add(quit_menu)
         self.refresh(None)
 
     def refresh(self, _):
