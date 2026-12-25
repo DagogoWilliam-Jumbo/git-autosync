@@ -134,6 +134,7 @@ class AutoCommitApp(rumps.App):
                          icon=str(HERE / "menubar-icon.png"), template=True)  # follows light/dark menu bar
         self.project_items = {}
         self.menu_stale = False
+        self.result = None  # (title, message) to show after a background job
         dialogs.install_edit_menu()
         self.rebuild_menu()
         self.watch_thread = threading.Thread(target=ga.cmd_watch, daemon=True)
@@ -148,6 +149,9 @@ class AutoCommitApp(rumps.App):
         if self.menu_stale:
             self.menu_stale = False
             self.rebuild_menu()
+        if self.result:
+            (title, message), self.result = self.result, None
+            dialogs.choose(title, message, ["OK"])
 
     def rebuild_menu(self):
         if self.project_items or len(self.menu):
@@ -252,10 +256,13 @@ class AutoCommitApp(rumps.App):
                 args.append("--public")
             result = subprocess.run(args, capture_output=True, text=True)
             if result.returncode == 0:
-                notify("Repo created", f"'{name}' is live on GitHub")
+                ga.log(f"Created repo '{name}' from {path}")
+                self.result = ("Project created", f"'{name}' is on GitHub and syncing from:\n{path}")
             else:
-                err = (result.stderr or result.stdout or "unknown error").strip().splitlines()[-1][:200]
-                notify("Couldn't create repo", err)
+                output = f"{result.stdout}\n{result.stderr}".strip() or "unknown error"
+                ga.log(f"CREATE FAILED for '{name}' at {path}:\n{output}")
+                self.result = ("Couldn't create the project",
+                               "\n".join(output.splitlines()[-4:])[-400:] + "\n\nFull details: Open sync log.")
             self.menu_stale = True
 
         threading.Thread(target=do_create, daemon=True).start()
