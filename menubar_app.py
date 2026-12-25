@@ -130,7 +130,8 @@ def ask_existing_folder(title):
 
 class AutoCommitApp(rumps.App):
     def __init__(self):
-        super().__init__("auto-commit", title="git-sync", quit_button=None)
+        super().__init__("auto-commit", title="git-sync", quit_button=None,
+                         icon=str(HERE / "menubar-icon.png"), template=True)  # follows light/dark menu bar
         self.project_items = {}
         self.menu_stale = False
         dialogs.install_edit_menu()

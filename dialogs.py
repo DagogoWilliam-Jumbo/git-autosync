@@ -1,7 +1,10 @@
 """Native macOS dialogs for menubar_app.py that rumps doesn't provide."""
+from pathlib import Path
+
 import objc
 from AppKit import (
     NSAlert, NSApplication, NSApplicationActivationPolicyAccessory, NSBezierPath, NSColor, NSDragOperationCopy, NSDragOperationNone,
+    NSImage,
     NSMenu, NSMenuItem, NSOpenPanel, NSPasteboardTypeFileURL, NSTextAlignmentCenter,
     NSTextField, NSView,
 )
@@ -9,6 +12,7 @@ from Foundation import NSURL, NSMakeRect
 
 FIRST_BUTTON = 1000  # NSAlert returns 1000, 1001, 1002 for buttons in the order added
 WIDTH = 380
+ICON_PATH = Path(__file__).resolve().parent / "icon.png"
 
 
 def bring_to_front():
@@ -32,6 +36,9 @@ def install_edit_menu():
 
 def make_alert(title, message, buttons):
     alert = NSAlert.alloc().init()
+    icon = NSImage.alloc().initWithContentsOfFile_(str(ICON_PATH))
+    if icon:  # otherwise macOS shows the Python rocket
+        alert.setIcon_(icon)
     alert.setMessageText_(title)
     alert.setInformativeText_(message)
     for button in buttons:
