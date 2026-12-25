@@ -50,7 +50,9 @@ def git_status_label(path_str):
         return "not a git repo"
     try:
         out = subprocess.run(
-            ["git", "status", "--porcelain"], cwd=str(p),
+            # .gitignore is never synced, so it must not show as a pending change.
+            ["git", "status", "--porcelain", "--", ".", ":(exclude,glob)**/.gitignore"],
+            cwd=str(p),
             capture_output=True, text=True, timeout=5,
         )
     except Exception:

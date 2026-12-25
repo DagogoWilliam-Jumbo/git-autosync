@@ -20,6 +20,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from git_autosync import keep_ignore_list_local, untrack_ignored
+
 CONFIG_PATH = Path(__file__).resolve().parent / "repos.json"
 
 DEFAULT_GITIGNORE = """\
@@ -99,12 +101,17 @@ def main():
     if not gitignore.exists():
         gitignore.write_text(DEFAULT_GITIGNORE)
 
-    # Make sure there's at least one commit (gh repo create --push needs this)
+    # Keep .gitignore and everything it lists on this computer only.
+    keep_ignore_list_local(folder)
     run(["git", "add", "-A"], cwd=folder)
+    untrack_ignored(folder)
+
+    # Make sure there's at least one commit (gh repo create --push needs this)
     diff = subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=folder)
     has_head = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=folder, capture_output=True)
     if diff.returncode != 0 or has_head.returncode != 0:
-        run(["git", "commit", "-m", "Initial commit"], cwd=folder, check=False)
+        # --allow-empty: a new folder has nothing to upload but .gitignore, which stays local.
+        run(["git", "commit", "--allow-empty", "-m", "Initial commit"], cwd=folder, check=False)
 
     visibility = "--public" if args.public else "--private"
 
