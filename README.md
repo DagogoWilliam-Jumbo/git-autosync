@@ -117,6 +117,10 @@ To close git-sync altogether, see [Uninstall](#uninstall).
 
 ---
 
+### If you delete a project
+
+If a synced folder is deleted or moved, or its repository is deleted on GitHub, git-sync asks whether to stop syncing it. Choose **Stop syncing** to take it off the list, or **Not now** to be asked again after a restart. A deleted repository can take up to 5 minutes to be noticed.
+
 ## Tutorial: using Terminal
 
 Start in the project folder:

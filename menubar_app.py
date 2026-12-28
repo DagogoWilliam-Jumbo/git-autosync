@@ -46,6 +46,8 @@ def last_synced_line(path_str):
 
 def git_status_label(path_str):
     p = Path(path_str)
+    if not p.is_dir():
+        return "folder deleted or moved"
     if not (p / ".git").exists():
         return "not a git repo"
     try:
@@ -135,6 +137,9 @@ class AutoCommitApp(rumps.App):
         self.project_items = {}
         self.menu_stale = False
         self.result = None  # (title, message) to show after a background job
+        self.gone = {}  # path -> "folder" or "repository", waiting to be confirmed
+        self.asked = set()  # don't ask twice about the same thing while running
+        self.asking = False
         dialogs.install_edit_menu()
         self.rebuild_menu()
         self.watch_thread = threading.Thread(target=ga.cmd_watch, daemon=True)
@@ -144,6 +149,58 @@ class AutoCommitApp(rumps.App):
         # Menus may only be changed on the main thread, so workers just set a flag.
         self.stale_timer = rumps.Timer(self.rebuild_if_stale, 1)
         self.stale_timer.start()
+        threading.Thread(target=self.watch_for_deletions, daemon=True).start()
+
+    def find_deleted(self, check_github):
+        for r in ga.load_config().get("repos", []):
+            try:
+                reason = ga.gone_reason(Path(r["path"]), check_github)
+            except OSError:
+                continue  # it changed while we looked; try again next time
+            if reason:
+                self.gone[r["path"]] = reason
+            elif check_github:
+                self.gone.pop(r["path"], None)
+                self.asked.discard(r["path"])
+
+    def watch_for_deletions(self):
+        rounds = 0
+        while True:
+            # Folders every 10 seconds; GitHub every 5 minutes.
+            self.find_deleted(check_github=rounds % 30 == 0)
+            rounds += 1
+            time.sleep(10)
+
+    def confirm_deleted(self):
+        """Ask about one deleted project; on confirmation, stop syncing it."""
+        if self.asking:
+            return
+        waiting = [path for path in self.gone if path not in self.asked]
+        if not waiting:
+            return
+        path = waiting[0]
+        reason = self.gone[path]
+        self.asked.add(path)
+        if reason == "folder" and (Path(path) / ".git").exists():
+            self.asked.discard(path)  # it came back
+            del self.gone[path]
+            return
+        if reason == "folder":
+            title, detail = "A synced folder was deleted", "It is no longer at this location (deleted or moved)."
+        else:
+            title, detail = "A GitHub repository was deleted", "GitHub says this folder's repository doesn't exist."
+        self.asking = True
+        choice = dialogs.choose(
+            title, f"{path}\n\n{detail}\n\nStop syncing it? Nothing else is deleted.",
+            ["Stop syncing", "Not now"],
+        )
+        self.asking = False
+        if choice == "Stop syncing":
+            ga.cmd_remove(path)
+            ga.log(f"Stopped syncing {path}: {reason} deleted (confirmed)")
+            self.gone.pop(path, None)
+            self.asked.discard(path)
+            self.menu_stale = True
 
     def rebuild_if_stale(self, _):
         if self.menu_stale:
@@ -152,6 +209,7 @@ class AutoCommitApp(rumps.App):
         if self.result:
             (title, message), self.result = self.result, None
             dialogs.choose(title, message, ["OK"])
+        self.confirm_deleted()
 
     def rebuild_menu(self):
         if self.project_items or len(self.menu):

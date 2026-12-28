@@ -92,6 +92,21 @@ def untrack_ignored(path: Path):
         git(["rm", "--cached", "-q", "-f", "--"] + [f":(literal){name}" for name in names], cwd=path)
 
 
+def gone_reason(path: Path, check_github=True):
+    """What has been deleted ("folder" or "repository"), or None if the project is still there."""
+    if not (path / ".git").exists():
+        return "folder"
+    if check_github:
+        result = git(["ls-remote", "--heads"], cwd=path)
+        # Only a definite "no such repository": being offline or signed out must not count.
+        error = result.stderr.lower()
+        if result.returncode != 0 and ("repository not found" in error
+                                       or ("repository '" in error and "' not found" in error)
+                                       or "does not appear to be a git repository" in error):
+            return "repository"
+    return None
+
+
 def unpushed(path: Path) -> bool:
     """True if there are local commits the upstream branch doesn't have."""
     result = git(["rev-list", "--count", "@{u}..HEAD"], cwd=path)
@@ -182,9 +197,14 @@ class RepoWatcher(FileSystemEventHandler):
         return any(p in IGNORED_DIR_NAMES for p in parts)
 
     def on_any_event(self, event):
-        if self._is_ignored(event.src_path):
-            return
-        self._schedule_sync()
+        # An error here would kill the one thread that delivers events for every folder.
+        try:
+            if not self._is_ignored(event.src_path):
+                self._schedule_sync()
+        except ValueError:
+            pass  # the tracked folder itself was moved or deleted
+        except Exception as error:
+            log(f"Could not handle a change in {self.path}: {error}")
 
 
 def add_problem(path: Path):
@@ -239,25 +259,32 @@ def cmd_watch():
     observer = Observer()
     observer.start()
     watched = {}  # resolved path -> (ObservedWatch, RepoWatcher)
-    last_config_mtime = None
+    missing = set()
     last_retry = time.monotonic()
 
     log("git_autosync is running. Press Ctrl+C to stop.")
 
     try:
+        first = True
         while True:
-            config_mtime = CONFIG_PATH.stat().st_mtime if CONFIG_PATH.exists() else None
-            if config_mtime != last_config_mtime:
-                last_config_mtime = config_mtime
-                cfg = load_config()
-                wanted = {}
-                for r in cfg.get("repos", []):
-                    path = Path(r["path"]).expanduser().resolve()
-                    if not path.exists():
-                        log(f"WARNING: registered path {path} does not exist, skipping")
-                        continue
+            # Checked every time round, so a deleted folder is noticed without a config change.
+            try:
+                repos = load_config().get("repos", [])
+            except ValueError:  # caught the file half-written; read it again shortly
+                time.sleep(2)
+                continue
+            wanted = {}
+            for r in repos:
+                path = Path(r["path"]).expanduser().resolve()
+                if path.is_dir():
                     wanted[path] = True
+                    missing.discard(path)
+                elif path not in missing:
+                    missing.add(path)
+                    log(f"WARNING: registered path {path} does not exist, skipping")
 
+            if first or set(wanted) != set(watched):
+                first = False
                 # Start watching anything new
                 for path in wanted:
                     if path not in watched:
@@ -273,7 +300,7 @@ def cmd_watch():
                         observer.unschedule(watch)
                         handler.cancel()  # drop any sync still waiting to run
                         del watched[path]
-                        log(f"Stopped watching {path} (no longer registered)")
+                        log(f"Stopped watching {path}")
 
                 if not watched:
                     log("No repos registered yet. Run `new_repo.py <name>` or `git_autosync.py add <path>` "
