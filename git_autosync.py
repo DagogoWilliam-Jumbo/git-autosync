@@ -42,6 +42,7 @@ CONFIG_PATH = Path(__file__).resolve().parent / "repos.json"
 LOG_PATH = Path(__file__).resolve().parent / "git_autosync.log"
 DEBOUNCE_SECONDS = 8  # wait for a quiet period before committing, to batch rapid saves
 RETRY_SECONDS = 60  # how often to retry commits that couldn't be pushed
+ALERT_AFTER_SECONDS = 180  # a sync still failing after this long is worth telling the user about
 
 IGNORED_DIR_NAMES = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
 
@@ -125,16 +126,60 @@ _repo_locks = {}
 _last_problem = {}  # path -> last problem logged, so retries don't flood the log
 
 
+_failing = {}  # path -> (when it started failing, latest problem)
+_observer = None
+_heartbeat = None  # when the watch loop last went round
+
+
 def report(path: Path, kind: str, detail: str):
+    since = _failing.get(path, (time.monotonic(), None))[0]
+    _failing[path] = (since, f"{kind}: {detail.strip()}")
     if _last_problem.get(path) != kind:
         _last_problem[path] = kind
         log(f"{kind} in {path}: {detail.strip()}")
 
 
+def succeeded(path: Path):
+    _failing.pop(path, None)
+    _last_problem.pop(path, None)
+
+
+def still_stuck(path: Path):
+    """False once nothing is left to send, for example after a fix made by hand."""
+    ahead = git(["rev-list", "--count", "@{u}..HEAD"], cwd=path)
+    if ahead.returncode != 0 or ahead.stdout.strip() != "0" or needs_manual_fix(path):
+        return True
+    return bool(git(["status", "--porcelain", "--", ".", ":(exclude,glob)**/.gitignore"], cwd=path).stdout.strip())
+
+
+def failing_syncs(after=ALERT_AFTER_SECONDS):
+    """{path: problem} for folders that have been failing for a while."""
+    problems = {}
+    for path, (since, problem) in list(_failing.items()):
+        if not (path / ".git").exists():
+            _failing.pop(path, None)  # deleted: the menu app asks about that separately
+        elif time.monotonic() - since >= after:
+            if still_stuck(path):
+                problems[path] = problem
+            else:
+                succeeded(path)
+    return problems
+
+
+def watching_stopped():
+    """True if changes are no longer being noticed."""
+    if _heartbeat is None:
+        return False  # not started
+    return time.monotonic() - _heartbeat > 120 or not _observer.is_alive()
+
+
 def sync_repo(path: Path):
     """Stage, commit (if there's anything to commit), and push anything not yet pushed."""
     with _repo_locks.setdefault(path, threading.Lock()):
-        _sync_repo(path)
+        try:
+            _sync_repo(path)
+        except Exception as error:
+            report(path, "SYNC ERROR", str(error))
 
 
 def _sync_repo(path: Path):
@@ -155,6 +200,8 @@ def _sync_repo(path: Path):
             report(path, "COMMIT FAILED", commit.stderr or commit.stdout)
             return
     elif not unpushed(path):
+        if not still_stuck(path):
+            succeeded(path)
         return  # nothing to commit and nothing waiting to be pushed
 
     push = git(["push"], cwd=path)
@@ -169,7 +216,7 @@ def _sync_repo(path: Path):
         if push.returncode != 0:
             report(path, "PUSH FAILED", f"{push.stderr.strip()} (will retry)")
             return
-    _last_problem.pop(path, None)
+    succeeded(path)
     log(f"Synced {path}")
 
 
@@ -256,8 +303,10 @@ def cmd_watch():
     registered (via new_repo.py or `add`) while this is already running
     gets picked up live — no restart needed.
     """
-    observer = Observer()
+    global _observer, _heartbeat
+    observer = _observer = Observer()
     observer.start()
+    _heartbeat = time.monotonic()
     watched = {}  # resolved path -> (ObservedWatch, RepoWatcher)
     missing = set()
     last_retry = time.monotonic()
@@ -267,6 +316,7 @@ def cmd_watch():
     try:
         first = True
         while True:
+            _heartbeat = time.monotonic()
             # Checked every time round, so a deleted folder is noticed without a config change.
             try:
                 repos = load_config().get("repos", [])
@@ -300,6 +350,7 @@ def cmd_watch():
                         observer.unschedule(watch)
                         handler.cancel()  # drop any sync still waiting to run
                         del watched[path]
+                        _failing.pop(path, None)
                         log(f"Stopped watching {path}")
 
                 if not watched:

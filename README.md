@@ -121,6 +121,10 @@ To close git-sync altogether, see [Uninstall](#uninstall).
 
 If a synced folder is deleted or moved, or its repository is deleted on GitHub, git-sync asks whether to stop syncing it. Choose **Stop syncing** to take it off the list, or **Not now** to be asked again after a restart. A deleted repository can take up to 5 minutes to be noticed.
 
+### If something stops working
+
+git-sync shows a pop-up if it stops noticing changes, or if a folder has been failing to sync for 3 minutes (for example a conflict, or a branch that was never pushed).
+
 ## Tutorial: using Terminal
 
 Start in the project folder:
@@ -219,6 +223,16 @@ rm ~/Library/LaunchAgents/com.gitautosync.menubar.plist
 Your project folders and GitHub repos stay as they are. If you move the `git-autosync` folder, uninstall, then redo steps 4 and 5.
 
 ---
+
+## Running the tests
+
+On a Mac, from the `git-autosync` folder:
+
+```bash
+python3 tests/run_tests.py
+```
+
+It works on throwaway folders, never your own projects, and takes a few minutes. GitHub Actions runs it on every push.
 
 ## Linux and Windows (watcher only, no menu bar)
 

@@ -140,6 +140,7 @@ class AutoCommitApp(rumps.App):
         self.gone = {}  # path -> "folder" or "repository", waiting to be confirmed
         self.asked = set()  # don't ask twice about the same thing while running
         self.asking = False
+        self.warned = set()  # failures already shown; cleared when they recover
         dialogs.install_edit_menu()
         self.rebuild_menu()
         self.watch_thread = threading.Thread(target=ga.cmd_watch, daemon=True)
@@ -170,6 +171,31 @@ class AutoCommitApp(rumps.App):
             self.find_deleted(check_github=rounds % 30 == 0)
             rounds += 1
             time.sleep(10)
+
+    def warn_if_broken(self):
+        """One pop-up when watching stops or a folder keeps failing to sync."""
+        if self.asking:
+            return
+        broken = {path: problem for path, problem in ga.failing_syncs().items() if str(path) not in self.gone}
+        if ga.watching_stopped():
+            broken["watcher"] = ""
+        self.warned &= set(broken)
+        new = [key for key in broken if key not in self.warned]
+        if not new:
+            return
+        key = new[0]
+        self.warned.add(key)
+        if key == "watcher":
+            title = "git-sync has stopped watching"
+            detail = "Changes are not being synced. Restart your Mac, or restart git-sync from Terminal."
+        else:
+            title = f"{key.name} is not syncing"
+            detail = f"{key}\n\n{broken[key][:300]}\n\nOpen sync log for details."
+        self.asking = True
+        choice = dialogs.choose(title, detail, ["OK", "Open sync log"])
+        self.asking = False
+        if choice == "Open sync log":
+            self.open_log(None)
 
     def confirm_deleted(self):
         """Ask about one deleted project; on confirmation, stop syncing it."""
@@ -210,6 +236,7 @@ class AutoCommitApp(rumps.App):
             (title, message), self.result = self.result, None
             dialogs.choose(title, message, ["OK"])
         self.confirm_deleted()
+        self.warn_if_broken()
 
     def rebuild_menu(self):
         if self.project_items or len(self.menu):
