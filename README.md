@@ -121,9 +121,13 @@ To close git-sync altogether, see [Uninstall](#uninstall).
 
 If a synced folder is deleted or moved, or its repository is deleted on GitHub, git-sync asks whether to stop syncing it. Choose **Stop syncing** to take it off the list, or **Not now** to be asked again after a restart. A deleted repository can take up to 5 minutes to be noticed.
 
+### New branches
+
+If you switch to a new branch in a synced project, git-sync pushes it to GitHub at the next sync. In a public repository, anyone can then see it.
+
 ### If something stops working
 
-git-sync shows a pop-up if it stops noticing changes, or if a folder has been failing to sync for 3 minutes (for example a conflict, or a branch that was never pushed).
+git-sync shows a pop-up if it stops noticing changes, or if a folder has been failing to sync for 3 minutes (for example a conflict, or no access to the repository).
 
 ## Tutorial: using Terminal
 

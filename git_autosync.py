@@ -114,6 +114,15 @@ def unpushed(path: Path) -> bool:
     return result.returncode == 0 and result.stdout.strip() != "0"
 
 
+def new_branch(path: Path) -> bool:
+    """True on a branch that isn't on GitHub under its own name yet, in a repo that already is."""
+    branch = git(["symbolic-ref", "-q", "--short", "HEAD"], cwd=path).stdout.strip()
+    if not branch or git(["config", f"branch.{branch}.merge"], cwd=path).stdout.strip() == f"refs/heads/{branch}":
+        return False
+    # Never publish a project for the first time: something must have been pushed or fetched before.
+    return bool(git(["for-each-ref", "refs/remotes/origin"], cwd=path).stdout.strip())
+
+
 def needs_manual_fix(path: Path) -> bool:
     """True mid-merge/rebase or with conflicts: committing then would push conflict markers."""
     markers = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "rebase-merge", "rebase-apply")
@@ -199,10 +208,19 @@ def _sync_repo(path: Path):
         if commit.returncode != 0:
             report(path, "COMMIT FAILED", commit.stderr or commit.stdout)
             return
-    elif not unpushed(path):
+    elif not unpushed(path) and not new_branch(path):
         if not still_stuck(path):
             succeeded(path)
         return  # nothing to commit and nothing waiting to be pushed
+
+    if new_branch(path):
+        push = git(["push", "-u", "origin", "HEAD"], cwd=path)
+        if push.returncode != 0:
+            report(path, "PUSH FAILED", f"{push.stderr.strip()} (will retry)")
+            return
+        succeeded(path)
+        log(f"Synced {path}")
+        return
 
     push = git(["push"], cwd=path)
     if push.returncode != 0:
@@ -259,7 +277,8 @@ def add_problem(path: Path):
     if not (path / ".git").exists():
         return f"{path} is not a git repo. Use new_repo.py, or New project… in the menu."
     branch = git(["symbolic-ref", "--short", "HEAD"], cwd=path).stdout.strip()
-    if not branch or git(["config", f"branch.{branch}.remote"], cwd=path).stdout.strip() in ("", "."):
+    if not branch or (git(["config", f"branch.{branch}.remote"], cwd=path).stdout.strip() in ("", ".")
+                      and not new_branch(path)):
         if git(["remote"], cwd=path).stdout.strip():
             return f"{path} has never been pushed from this branch. Run `git push -u origin HEAD` in it first."
         return f"{path} is not connected to GitHub. Use new_repo.py, or New project… in the menu."
@@ -360,7 +379,7 @@ def cmd_watch():
             if time.monotonic() - last_retry >= RETRY_SECONDS:
                 last_retry = time.monotonic()
                 for path, (_, handler) in watched.items():
-                    if (path / ".git").exists() and unpushed(path):
+                    if (path / ".git").exists() and (unpushed(path) or new_branch(path)):
                         handler._schedule_sync()
 
             time.sleep(2)
