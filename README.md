@@ -273,7 +273,7 @@ and place the shortcut in your Startup folder (`shell:startup` in Run). It'll st
 - This only catches changes made **on this computer**, inside a tracked folder — that covers any editor, IDE, terminal, or script on this machine. Edits made while the watcher was off are picked up when it starts.
 - If a push is rejected, the watcher runs `pull --rebase` and pushes again. If that conflicts, it backs out, leaves your files as they were, and you resolve it by hand (the log says so).
 - Files listed in `.gitignore` never stay on GitHub. If one was uploaded before you listed it, git-sync removes it from GitHub at the next sync and leaves it on your computer. Old versions remain in the Git history.
-- The `.gitignore` file itself is never uploaded, and is removed from GitHub if it's already there.
+- The `.gitignore` file itself is uploaded like any other file, so every copy of the project has the same protection. It shows file names, so don't put anything private in it.
 - On any *other* computer that already has the project, pulling a removal deletes that computer's copy of the file.
 - Everything else in a tracked folder gets committed and pushed, so keep passwords and keys out, or ignore them.
 - Nothing here ever touches a password, token, or your GitHub credentials — `gh auth login` is the one step you do yourself, once.

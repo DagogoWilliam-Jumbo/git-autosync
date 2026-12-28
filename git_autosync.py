@@ -74,21 +74,18 @@ def git(args, cwd):
         return subprocess.CompletedProcess(cmd, 1, "", "git timed out")
 
 
-def keep_ignore_list_local(path: Path):
-    """Make git treat .gitignore itself as ignored, using the repo's private exclude file."""
+def share_ignore_list(path: Path):
+    """Let .gitignore upload: older versions of git-sync hid it using the repo's private exclude file."""
     exclude = path / git(["rev-parse", "--git-path", "info/exclude"], cwd=path).stdout.strip()
-    text = exclude.read_text() if exclude.exists() else ""
-    if ".gitignore" not in text.splitlines():
-        exclude.parent.mkdir(parents=True, exist_ok=True)
-        exclude.write_text(text.rstrip("\n") + "\n.gitignore\n")
+    lines = exclude.read_text().splitlines() if exclude.is_file() else []
+    if ".gitignore" in lines:
+        exclude.write_text("".join(line + "\n" for line in lines if line != ".gitignore"))
 
 
 def untrack_ignored(path: Path):
-    """Take ignored files, and any .gitignore, out of git. They stay on this computer."""
+    """Take ignored files out of git. They stay on this computer."""
     listed = git(["ls-files", "-z", "--cached", "--ignored", "--exclude-standard"], cwd=path).stdout
-    # Named separately: a project's own "!.gitignore" rule would otherwise let it through.
-    ignore_files = git(["ls-files", "-z", "--", ":(glob)**/.gitignore"], cwd=path).stdout
-    names = sorted({name for name in (listed + ignore_files).split("\0") if name})
+    names = [name for name in listed.split("\0") if name]
     if names:
         git(["rm", "--cached", "-q", "-f", "--"] + [f":(literal){name}" for name in names], cwd=path)
 
@@ -158,7 +155,7 @@ def still_stuck(path: Path):
     ahead = git(["rev-list", "--count", "@{u}..HEAD"], cwd=path)
     if ahead.returncode != 0 or ahead.stdout.strip() != "0" or needs_manual_fix(path):
         return True
-    return bool(git(["status", "--porcelain", "--", ".", ":(exclude,glob)**/.gitignore"], cwd=path).stdout.strip())
+    return bool(git(["status", "--porcelain"], cwd=path).stdout.strip())
 
 
 def failing_syncs(after=ALERT_AFTER_SECONDS):
@@ -199,7 +196,7 @@ def _sync_repo(path: Path):
         report(path, "SKIP (unfinished merge or rebase)", "resolve manually")
         return
 
-    keep_ignore_list_local(path)
+    share_ignore_list(path)
     git(["add", "-A"], cwd=path)
     # Anything on the ignore list that was committed earlier comes off GitHub.
     untrack_ignored(path)
