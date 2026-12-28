@@ -41,7 +41,7 @@ except ImportError:
 CONFIG_PATH = Path(__file__).resolve().parent / "repos.json"
 LOG_PATH = Path(__file__).resolve().parent / "git_autosync.log"
 DEBOUNCE_SECONDS = 8  # wait for a quiet period before committing, to batch rapid saves
-RETRY_SECONDS = 60  # how often to retry commits that couldn't be pushed
+RETRY_SECONDS = 60  # how often to retry syncs that failed
 ALERT_AFTER_SECONDS = 180  # a sync still failing after this long is worth telling the user about
 
 IGNORED_DIR_NAMES = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
@@ -197,7 +197,10 @@ def _sync_repo(path: Path):
         return
 
     share_ignore_list(path)
-    git(["add", "-A"], cwd=path)
+    add = git(["add", "-A"], cwd=path)
+    if add.returncode != 0:
+        report(path, "ADD FAILED", f"{add.stderr.strip()} (will retry)")
+        return
     # Anything on the ignore list that was committed earlier comes off GitHub.
     untrack_ignored(path)
     if git(["diff", "--cached", "--quiet"], cwd=path).returncode != 0:
@@ -376,7 +379,7 @@ def cmd_watch():
             if time.monotonic() - last_retry >= RETRY_SECONDS:
                 last_retry = time.monotonic()
                 for path, (_, handler) in watched.items():
-                    if (path / ".git").exists() and (unpushed(path) or new_branch(path)):
+                    if (path / ".git").exists() and (path in _failing or unpushed(path) or new_branch(path)):
                         handler._schedule_sync()
 
             time.sleep(2)
