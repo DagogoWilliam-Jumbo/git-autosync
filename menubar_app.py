@@ -7,8 +7,7 @@ you create a new GitHub repo (or add an existing folder) without opening
 Terminal. The actual watching/committing/pushing logic is unchanged —
 this just wraps it in a UI.
 
-Requires:
-    pip3 install --user rumps
+Requires rumps: see "Install the Python packages" in README.md.
 """
 import subprocess
 import sys
@@ -19,7 +18,8 @@ from pathlib import Path
 try:
     import rumps
 except ImportError:
-    sys.exit("Missing dependency 'rumps'. Install it with:\n\n    pip3 install --user rumps\n")
+    sys.exit("Missing dependency 'rumps'. In the git-autosync folder, run:\n\n"
+             "    .venv/bin/pip install watchdog rumps\n")
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -50,14 +50,7 @@ def git_status_label(path_str):
         return "folder deleted or moved"
     if not (p / ".git").exists():
         return "not a git repo"
-    try:
-        out = subprocess.run(
-            ["git", "status", "--porcelain"],
-            cwd=str(p),
-            capture_output=True, text=True, timeout=5,
-        )
-    except Exception:
-        return "unknown"
+    out = ga.git(["status", "--porcelain"], cwd=p, timeout=5)
     if out.returncode != 0:
         return "unknown"
     if ga.needs_manual_fix(p):
@@ -196,6 +189,21 @@ class AutoCommitApp(rumps.App):
         if choice == "Open sync log":
             self.open_log(None)
 
+    def tell_kept_private(self):
+        if self.asking or not ga.kept_private:
+            return
+        path, names = ga.kept_private.pop(0)
+        listed = "\n".join(names[:10]) + (f"\n…and {len(names) - 10} more" if len(names) > 10 else "")
+        self.asking = True
+        choice = dialogs.choose(
+            f"Private files in {path.name} were kept off GitHub",
+            f"These look like passwords or keys, so they stay only on this Mac:\n\n{listed}\n\n"
+            f"To upload one anyway, add a line with ! and its name to the end of .gitignore, "
+            f"for example:\n!{names[0].rstrip('/')}", ["OK", "Open .gitignore"])
+        self.asking = False
+        if choice == "Open .gitignore":
+            subprocess.run(["open", "-t", str(path / ".gitignore")])
+
     def confirm_deleted(self):
         """Ask about one deleted project; on confirmation, stop syncing it."""
         if self.asking:
@@ -236,6 +244,7 @@ class AutoCommitApp(rumps.App):
             dialogs.choose(title, message, ["OK"])
         self.confirm_deleted()
         self.warn_if_broken()
+        self.tell_kept_private()
 
     def rebuild_menu(self):
         if self.project_items or len(self.menu):
@@ -328,7 +337,8 @@ class AutoCommitApp(rumps.App):
     def create_repo(self, name, path):
         choice = dialogs.choose(
             "Visibility",
-            f"Everything in {path} will be uploaded to GitHub. Make '{name}' private or public?",
+            f"Everything in {path} will be uploaded to GitHub, except files on its ignore list and "
+            f"files named like passwords or keys. Make '{name}' private or public?",
             ["Private", "Public", "Cancel"],
         )
         if choice == "Cancel":
@@ -341,7 +351,9 @@ class AutoCommitApp(rumps.App):
             result = subprocess.run(args, capture_output=True, text=True)
             if result.returncode == 0:
                 ga.log(f"Created repo '{name}' from {path}")
-                self.result = ("Project created", f"'{name}' is on GitHub and syncing from:\n{path}")
+                kept = [line for line in result.stdout.splitlines() if line.startswith("Kept off GitHub")]
+                self.result = ("Project created",
+                               "\n\n".join([f"'{name}' is on GitHub and syncing from:\n{path}"] + kept))
             else:
                 output = f"{result.stdout}\n{result.stderr}".strip() or "unknown error"
                 ga.log(f"CREATE FAILED for '{name}' at {path}:\n{output}")

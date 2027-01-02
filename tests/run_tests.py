@@ -64,8 +64,11 @@ check("...and nothing shows as pending", mb.git_status_label(str(d2)).startswith
 (d2 / ".gitignore").write_text(".env\n*.key\n"); ga.sync_repo(d2)
 check("changes to .gitignore are uploaded", show(r2, ".gitignore") == ".env\n*.key", show(r2, ".gitignore"))
 ex2 = ROOT / "ex2"; sh("git", "init", "-q", str(ex2)); (ex2 / ".env").write_text("k"); (ex2 / "m.py").write_text("x"); sh("git", "add", "-A", cwd=ex2); sh("git", "commit", "-qm", "c", cwd=ex2); (ex2 / ".gitignore").write_text(".env\n")
-subprocess.run([sys.executable, str(APP / "new_repo.py"), "ex2", str(ex2)], capture_output=True)
-check("new project from folder with an already-committed ignored file", remote_files(ROOT / "remotes/ex2.git") == {"m.py", ".gitignore"} and (ex2 / ".env").exists())
+out = subprocess.run([sys.executable, str(APP / "new_repo.py"), "ex2", str(ex2)], capture_output=True, text=True)
+check("new project refuses a history that holds a password file", "history" in out.stderr and not (ROOT / "remotes/ex2.git").exists() and (ex2 / ".env").exists(), out.stderr)
+ex3 = ROOT / "ex3"; sh("git", "init", "-q", str(ex3)); (ex3 / "x.log").write_text("k"); (ex3 / "m.py").write_text("x"); sh("git", "add", "-A", cwd=ex3); sh("git", "commit", "-qm", "c", cwd=ex3); (ex3 / ".gitignore").write_text("*.log\n")
+subprocess.run([sys.executable, str(APP / "new_repo.py"), "ex3", str(ex3)], capture_output=True)
+check("new project from folder with an already-committed ignored file", remote_files(ROOT / "remotes/ex3.git") == {"m.py", ".gitignore"} and (ex3 / "x.log").exists())
 
 print("== syncing")
 d, r = project("s")
@@ -84,6 +87,18 @@ sh("git", "pull", "-q", cwd=o); (o / "a.txt").write_text("THEIRS\n"); sh("git", 
 check("conflict: no conflict markers pushed, local edit kept", show(r, "a.txt") == "THEIRS" and (d / "a.txt").read_text() == "MINE\n")
 msgs = sh("git", "log", "--format=%an|%B", cwd=d)
 check("auto commits carry no Claude credit", "claude" not in msgs.lower())
+
+print("== a project whose git files can't be read, inside another repo")
+outer = ROOT / "outer"; sh("git", "init", "-q", str(outer)); (outer / "private.txt").write_text("p")
+inn, innr = project("outer/inner"); head = (inn / ".git/HEAD").read_text()
+(inn / ".git/HEAD").write_text(""); (inn / "new.txt").write_text("n"); ga.sync_repo(inn)
+check("nothing is saved into the repo above", not (outer / ".git/index").exists() and not [f for f in (outer / ".git/objects").rglob("*") if f.is_file()])
+check("...and it is reported as failing", "can't read" in ga.failing_syncs(after=0).get(inn, ""), ga.failing_syncs(after=0))
+check("...and the menu doesn't say synced", mb.git_status_label(str(inn)) == "unknown", mb.git_status_label(str(inn)))
+out = subprocess.run([sys.executable, str(APP / "new_repo.py"), "inner", str(inn)], capture_output=True, text=True)
+check("New project refuses it too", out.returncode != 0 and "Can't read" in out.stderr and not (outer / ".git/index").exists(), out.stderr)
+(inn / ".git/HEAD").write_text(head); ga.sync_repo(inn)
+check("...and it uploads once readable again", "new.txt" in remote_files(innr) and inn not in ga.failing_syncs(after=0))
 
 print("== add this folder: connection check")
 plain = ROOT / "plain"; plain.mkdir(); check("non-git folder refused", bool(ga.add_problem(plain)))
@@ -239,6 +254,9 @@ class Dead:
 ga._observer, ga._heartbeat = Dead(), time.monotonic(); shown.clear(); app.rebuild_if_stale(None)
 check("a stopped watcher shows a pop-up", [t for t, _ in shown] == ["git-sync has stopped watching"], shown)
 ga._heartbeat = None; ga.failing_syncs = real_failing
+kp, kpr = project("keptprivate"); (kp / ".env").write_text("k"); ga._failing.clear(); ga.kept_private.clear(); ga.sync_repo(kp)
+shown.clear(); app.rebuild_if_stale(None); app.rebuild_if_stale(None)
+check("keeping a password file back shows one pop-up naming it", len(shown) == 1 and "keptprivate" in shown[0][0] and ".env" in shown[0][1] and ".env" not in remote_files(kpr), shown)
 
 shutil.rmtree(ROOT, ignore_errors=True)
 print(f"\n{sum(results)}/{len(results)} passed")

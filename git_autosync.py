@@ -17,16 +17,16 @@ the `add` command above.
 This watcher re-checks its config every couple of seconds while running,
 so a project registered while it's already running gets picked up live.
 
-Requires:
-    pip install watchdog --break-system-packages
-    (or: pip install --user watchdog)
+Requires watchdog: see "Install the Python packages" in README.md.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
 import time
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 try:
@@ -34,8 +34,9 @@ try:
     from watchdog.events import FileSystemEventHandler
 except ImportError:
     sys.exit(
-        "Missing dependency 'watchdog'. Install it with:\n\n"
-        "    pip install watchdog --break-system-packages\n"
+        "Missing dependency 'watchdog'. In the git-autosync folder, run:\n\n"
+        "    python3 -m venv .venv\n    .venv/bin/pip install watchdog rumps\n\n"
+        "Then start it with .venv/bin/python instead of python3.\n"
     )
 
 CONFIG_PATH = Path(__file__).resolve().parent / "repos.json"
@@ -46,11 +47,16 @@ ALERT_AFTER_SECONDS = 180  # a sync still failing after this long is worth telli
 
 IGNORED_DIR_NAMES = {".git", "node_modules", "__pycache__", ".venv", "venv", "dist", "build"}
 
+# Files that usually hold passwords or keys. They are never uploaded unless .gitignore allows them by name.
+PRIVATE_NAMES = (".env*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "id_rsa*", "id_dsa*",
+                 "id_ecdsa*", "id_ed25519*", "credentials*", "secrets*", "keys.txt", ".netrc", ".pgpass")
+SAFE_NAMES = ("*.example", "*.sample", "*.template", "*.pub")  # blank examples and public keys
+
 
 def log(msg):
     line = f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}"
     print(line)
-    with open(LOG_PATH, "a") as f:
+    with open(LOG_PATH, "a", encoding="utf-8") as f:
         f.write(line + "\n")
 
 
@@ -64,14 +70,22 @@ def save_config(cfg):
     CONFIG_PATH.write_text(json.dumps(cfg, indent=2))
 
 
-def git(args, cwd):
+def git(args, cwd, timeout=300):
     cmd = ["git"] + args
     # Never wait on a password prompt: nobody can answer it in the background.
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    # Ceiling: if this project's .git can't be read, fail. Git would otherwise use one in a folder above.
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CEILING_DIRECTORIES=str(Path(cwd).parent))
     try:
-        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=env, timeout=300)
+        return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding="utf-8", env=env, timeout=timeout,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # no pop-up windows on Windows
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(cmd, 1, "", "git timed out")
+
+
+def unreadable(path: Path) -> bool:
+    """True if git can't open this folder's own .git, for example because iCloud hasn't downloaded it."""
+    top = git(["rev-parse", "--show-toplevel"], cwd=path).stdout.strip()
+    return not top or not os.path.samefile(top, path)
 
 
 def share_ignore_list(path: Path):
@@ -88,6 +102,67 @@ def untrack_ignored(path: Path):
     names = [name for name in listed.split("\0") if name]
     if names:
         git(["rm", "--cached", "-q", "-f", "--"] + [f":(literal){name}" for name in names], cwd=path)
+
+
+def private_part(name: str, allowed: set):
+    """The part of this path that looks private ("config/.env"), or None. `allowed` holds exceptions."""
+    parts = name.split("/")
+    if any(fnmatchcase(parts[-1].lower(), safe) for safe in SAFE_NAMES):
+        return None
+    for i, part in enumerate(parts):
+        prefix = "/".join(parts[:i + 1])
+        if any(fnmatchcase(part.lower(), private) for private in PRIVATE_NAMES) and not {part, prefix} & allowed:
+            return prefix
+    return None
+
+
+def private_files(path: Path, names):
+    """{file: private part} for the names that must not be uploaded."""
+    ignore = path / ".gitignore"
+    lines = ignore.read_text(encoding="utf-8", errors="replace").splitlines() if ignore.is_file() else []
+    # Only an exact name counts as permission: "!*.json" wasn't written with credentials.json in mind.
+    allowed = {line[1:].strip().strip("/") for line in lines if line.startswith("!")}
+    found = {name: private_part(name, allowed) for name in names if name}
+    return {name: part for name, part in found.items() if part}
+
+
+def newly_added_private(path: Path):
+    added = git(["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z"], cwd=path)
+    if added.returncode != 0:
+        raise RuntimeError(f"couldn't check for private files: {added.stderr.strip()}")
+    return private_files(path, added.stdout.split("\0"))
+
+
+def keep_private(path: Path):
+    """Put newly added password and key files on the ignore list instead of uploading them.
+
+    Files already on GitHub are left alone. Returns what was added to .gitignore.
+    """
+    found = newly_added_private(path)
+    if not found:
+        return []
+    git(["reset", "-q"], cwd=path)  # unstage everything; it is added again below
+    # Ignore a whole private folder, unless some of it is already on GitHub: that would remove it there.
+    folders = {part for part in set(found.values()) - set(found)
+               if not git(["ls-files", "--", f":(literal){part}"], cwd=path).stdout}
+    kept = {part + "/" if part in folders else name for name, part in found.items()}
+    ignore = path / ".gitignore"
+    old = ignore.read_bytes() if ignore.is_file() else b""
+    lines = ["/" + re.sub(r"([\\*?\[ ])", r"\\\1", item) for item in sorted(kept)]
+    lines = [line for line in lines if line.encode() not in old.splitlines()]  # may be there from a failed try
+    if lines:
+        with open(ignore, "a", encoding="utf-8", newline="\n") as f:
+            f.write("\n" if old and not old.endswith(b"\n") else "")
+            f.write("# Kept off GitHub by git-sync. To upload one, add a line with ! and its name below.\n")
+            f.write("\n".join(lines) + "\n")
+    git(["add", "-A"], cwd=path)
+    untrack_ignored(path)
+    left = newly_added_private(path)
+    if left:  # for example a second .gitignore further down that lets it through
+        git(["reset", "-q"], cwd=path)
+        raise RuntimeError(f"nothing was uploaded, because these look private: {', '.join(list(left)[:5])}. "
+                           "Add them to .gitignore")
+    return sorted(kept)
 
 
 def gone_reason(path: Path, check_github=True):
@@ -132,6 +207,7 @@ _repo_locks = {}
 _last_problem = {}  # path -> last problem logged, so retries don't flood the log
 
 
+kept_private = []  # (path, names) kept off GitHub, for the menu app to tell the user about
 _failing = {}  # path -> (when it started failing, latest problem)
 _observer = None
 _heartbeat = None  # when the watch loop last went round
@@ -192,6 +268,10 @@ def _sync_repo(path: Path):
     if not (path / ".git").exists():
         report(path, "SKIP (not a git repo)", "missing .git")
         return
+    if unreadable(path):
+        report(path, "SKIP (can't read the project's git files)",
+               "nothing was saved. If the folder is in iCloud, download it in Finder or move it out of iCloud")
+        return
     if needs_manual_fix(path):
         report(path, "SKIP (unfinished merge or rebase)", "resolve manually")
         return
@@ -203,6 +283,10 @@ def _sync_repo(path: Path):
         return
     # Anything on the ignore list that was committed earlier comes off GitHub.
     untrack_ignored(path)
+    kept = keep_private(path)
+    if kept:
+        kept_private.append((path, kept))
+        log(f"Kept off GitHub in {path}: {', '.join(kept)} (added to .gitignore)")
     if git(["diff", "--cached", "--quiet"], cwd=path).returncode != 0:
         commit = git(["commit", "-m", f"Auto-sync: {time.strftime('%Y-%m-%d %H:%M:%S')}"], cwd=path)
         if commit.returncode != 0:

@@ -20,11 +20,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-from git_autosync import share_ignore_list, untrack_ignored
+from git_autosync import (PRIVATE_NAMES, SAFE_NAMES, git, keep_private, private_files, share_ignore_list,
+                          unreadable, untrack_ignored)
 
 CONFIG_PATH = Path(__file__).resolve().parent / "repos.json"
 
 DEFAULT_GITIGNORE = """\
+# Passwords and keys. To upload one anyway, add a line with ! and its name at the end.
+""" + "\n".join(PRIVATE_NAMES + tuple(f"!{safe}" for safe in SAFE_NAMES)) + """
+
 # OS / editor noise
 .DS_Store
 Thumbs.db
@@ -95,16 +99,33 @@ def main():
     # Init git if needed
     if not (folder / ".git").exists():
         run(["git", "init"], cwd=folder)
+    if unreadable(folder):  # git would otherwise use a repository in a folder above
+        sys.exit(f"Can't read the git files in {folder}. If it is in iCloud, download it in Finder first.")
+
+    # Uploading sends the whole saved history, including private files that were deleted since.
+    history = git(["-c", "log.showRoot=true", "log", "--format=", "--name-only", "--no-renames", "-m",
+                   "--diff-filter=A", "-z", "HEAD"], cwd=folder)
+    if history.returncode != 0 and git(["rev-parse", "--verify", "HEAD"], cwd=folder).returncode == 0:
+        sys.exit(f"Nothing was uploaded: couldn't check the Git history for private files. {history.stderr.strip()}")
+    found = private_files(folder, {name.strip("\n") for name in history.stdout.split("\0")})
+    if found:
+        sys.exit("Nothing was uploaded: this folder's Git history holds files that look private: "
+                 f"{', '.join(sorted(found)[:5])}. Take them out of the history first, or allow one "
+                 "by adding a line with ! and its name to .gitignore.")
 
     # Add a .gitignore if there isn't one
     gitignore = folder / ".gitignore"
     if not gitignore.exists():
-        gitignore.write_text(DEFAULT_GITIGNORE)
+        gitignore.write_text(DEFAULT_GITIGNORE, encoding="utf-8")
 
     # Upload .gitignore, but keep everything it lists on this computer only.
     share_ignore_list(folder)
     run(["git", "add", "-A"], cwd=folder)
     untrack_ignored(folder)
+    try:
+        kept = keep_private(folder)
+    except RuntimeError as error:
+        sys.exit(str(error))
 
     # Make sure there's at least one commit (gh repo create --push needs this)
     diff = subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=folder)
@@ -131,6 +152,8 @@ def main():
     else:
         print(f"{folder} was already registered for auto-sync.")
 
+    if kept:
+        print(f"Kept off GitHub: {', '.join(kept)} (added to .gitignore)")
     print(f"\nDone. '{args.name}' is live on GitHub and will auto-sync from {folder}.")
 
 

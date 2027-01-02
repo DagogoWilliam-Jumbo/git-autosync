@@ -1,0 +1,19 @@
+# Passwords and keys
+.env*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*
+secrets*
+keys.txt
+
+# This computer only: project list and logs
+repos.json
+*.log
+
+.DS_Store
+__pycache__/
+.venv/
+my-test-project/

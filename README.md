@@ -6,6 +6,8 @@ Automatically commits and pushes your project folders to GitHub. Save a file, an
 - `git_autosync.py`: the watcher that commits and pushes. The menu bar app runs it for you.
 - `new_repo.py`: creates a GitHub repo for a folder from Terminal.
 
+You can use it for free, but not change it: see [LICENSE](LICENSE).
+
 ---
 
 ## Install on a Mac
@@ -65,8 +67,7 @@ This copies the service file, filling in your own paths, and starts the app:
 ```bash
 cd ~/git-autosync
 mkdir -p ~/Library/LaunchAgents
-sed -e "s|/Library/Frameworks/Python.framework/Versions/3.13/bin/python3|$PWD/.venv/bin/python3|g" \
-    -e "s|/Users/dagogowilliam-jumbo/agentic space/git-autosync|$PWD|g" \
+sed -e "s|__PYTHON__|$PWD/.venv/bin/python3|g" -e "s|__FOLDER__|$PWD|g" \
     com.gitautosync.menubar.plist > ~/Library/LaunchAgents/com.gitautosync.menubar.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.gitautosync.menubar.plist
 ```
@@ -117,6 +118,19 @@ To close git-sync altogether, see [Uninstall](#uninstall).
 
 ---
 
+### Password and key files
+
+git-sync doesn't upload new files whose names look like passwords or keys, such as `.env`, `*.pem`, `*.key`, `credentials*`, `secrets*` and `id_rsa`. They stay on your Mac, git-sync adds them to the project's `.gitignore`, and a pop-up tells you. Blank examples such as `.env.example` are uploaded.
+
+To upload one anyway (a Keynote file also ends in `.key`), add a line with `!` and its name to the end of `.gitignore`, for example `!slides.key`.
+
+This goes by file name only. It can't spot:
+
+- a password typed inside an ordinary file, such as your code
+- files that were already on GitHub, or that you committed yourself
+
+If a password has ever been uploaded, change it. Old copies stay in the Git history.
+
 ### If you delete a project
 
 If a synced folder is deleted or moved, or its repository is deleted on GitHub, git-sync asks whether to stop syncing it. Choose **Stop syncing** to take it off the list, or **Not now** to be asked again after a restart. A deleted repository can take up to 5 minutes to be noticed.
@@ -150,7 +164,7 @@ This asks where to create the folder:
 Use a folder you choose (the path is the project folder itself):
 
 ```bash
-.venv/bin/python new_repo.py my-project ~/Documents/my-project
+.venv/bin/python new_repo.py my-project ~/Projects/my-project
 ```
 
 Add `--public` for a public repo. The default is private.
@@ -158,14 +172,14 @@ Add `--public` for a public repo. The default is private.
 ### Track a folder already connected to GitHub
 
 ```bash
-.venv/bin/python git_autosync.py add ~/Documents/some-repo
+.venv/bin/python git_autosync.py add ~/Projects/some-repo
 ```
 
 ### List or stop tracking projects
 
 ```bash
 .venv/bin/python git_autosync.py list
-.venv/bin/python git_autosync.py remove ~/Documents/some-repo
+.venv/bin/python git_autosync.py remove ~/Projects/some-repo
 ```
 
 `remove` only stops syncing. It deletes nothing from your Mac or GitHub.
@@ -233,10 +247,11 @@ Your project folders and GitHub repos stay as they are. If you move the `git-aut
 On a Mac, from the `git-autosync` folder:
 
 ```bash
-python3 tests/run_tests.py
+.venv/bin/python tests/run_tests.py
+.venv/bin/python tests/run_watcher_tests.py
 ```
 
-It works on throwaway folders, never your own projects, and takes a few minutes. GitHub Actions runs it on every push.
+They work on throwaway folders, never your own projects, and take a few minutes. GitHub Actions runs them on every push. The second one also works on Linux and Windows.
 
 ## Linux and Windows (watcher only, no menu bar)
 
@@ -275,6 +290,7 @@ and place the shortcut in your Startup folder (`shell:startup` in Run). It'll st
 - Files listed in `.gitignore` never stay on GitHub. If one was uploaded before you listed it, git-sync removes it from GitHub at the next sync and leaves it on your computer. Old versions remain in the Git history.
 - The `.gitignore` file itself is uploaded like any other file, so every copy of the project has the same protection. It shows file names, so don't put anything private in it.
 - On any *other* computer that already has the project, pulling a removal deletes that computer's copy of the file.
-- Everything else in a tracked folder gets committed and pushed, so keep passwords and keys out, or ignore them.
+- Keep projects out of iCloud. If iCloud Drive manages your Documents and Desktop, it can take files off your Mac when space runs low, and syncing then fails. If git-sync can't read a project's own git files, it saves nothing and alerts you.
+- Everything else in a tracked folder gets committed and pushed, except new [password and key files](#password-and-key-files).
 - Nothing here ever touches a password, token, or your GitHub credentials — `gh auth login` is the one step you do yourself, once.
 - Git-sync only adds commits; it never rewrites history or deletes a repository.
